@@ -123,6 +123,14 @@ arcade backup data are saved per game.
 
 Games with a four-player arcade version show up twice in the library, once for each version.
 
+### Widescreen (The King of Fighters '94 and '98)
+
+*Game Settings → Widescreen* (off by default; 400 pixels, 16:9 at 424 pixels or 480 pixels) patches KOF '94 and
+KOF '98 (`kof98`, `kof98h`) so stages, fighters and effects use the whole width. The patched program is
+translated like any other game, once per width, and cached next to the 4:3 one. Menus and screens drawn for 320
+pixels are continued into the margins. KOF '98 builds on the patches and margin art of
+[kof98recomp](https://github.com/danilopaulinodasilva/kof98recomp). Other games are not affected.
+
 ### Your own shader presets
 
 crt-guest-advanced, crt-royale, crt-aperture and other presets are included. Your own RetroArch slang presets
@@ -224,6 +232,8 @@ project is not affiliated with or endorsed by SNK.
 Third-party components keep their own licences:
 
 - [neogeorecomp](https://github.com/sp00nznet/neogeorecomp) (68000 to C translator, adapted): MIT
+- [kof98recomp](https://github.com/danilopaulinodasilva/kof98recomp) (KOF '98 widescreen patches, margin art in
+  `assets/kof98/`): MIT
 - [Musashi](https://github.com/kstenerud/Musashi) (68000 instruction timings): MIT
 - [chips](https://github.com/floooh/chips) (Z80 instruction model): zlib
 - [ymfm](https://github.com/aaronsgiles/ymfm) (YM2610): BSD-3-Clause

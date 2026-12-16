@@ -72,6 +72,7 @@ cp "$ROOT/tools/recomp_ngcd.py" "$ROOT/tools/recomp_z80.py" "$ROOT/tools/update_
 cp "$ROOT/src/recomp_rt.h" "$ROOT/src/z80_game.h" "$PKG/src/" && cp -r "$ROOT/src/rt" "$PKG/src/rt"
 cp -r "$ROOT/third_party/neogeorecomp/include" "$PKG/third_party/neogeorecomp/include"
 cp -r "$ROOT/third_party/shaders" "$PKG/shaders"
+cp -r "$ROOT/assets" "$PKG/assets"   # widescreen margin art (KOF '98), looked up next to the program
 cp "$ROOT/third_party/fonts/PressStart2P-Regular.ttf" "$ROOT/third_party/fonts/OFL.txt" "$PKG/fonts/"
 mkdir -p "$PKG/tcc"
 cp "$DEPS/tcc-stage/tcc.exe" "$DEPS/tcc-stage/libtcc.dll" "$PKG/tcc/"

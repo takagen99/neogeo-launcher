@@ -204,6 +204,9 @@ Settings load_settings()
         else if (k == "smooth") s.smooth = i != 0;
         else if (k == "volume") s.volume = std::clamp(i, 0, 100);
         else if (k == "frame_rate") s.frame_rate = std::clamp(i, 0, 2);
+        else if (k == "widescreen") s.widescreen = std::clamp(i, 0, 3);
+        else if (k == "deflicker") s.deflicker = i != 0;
+        else if (k == "shadow") s.shadow = std::clamp(i, 0, 3);
         else if (k == "net_port") s.net_port = std::clamp(i, 1024, 65535);
         else if (k == "net_host") s.net_host = v;
         else if (k == "net_delay") s.net_delay = std::clamp(i, 0, 8);
@@ -242,6 +245,8 @@ void save_settings(const Settings &s)
     t += "fullscreen_integer_scale=" + std::to_string(s.fullscreen_integer_scale) + "\n";
     t += "picture_width=" + std::to_string(s.picture_width) + "\n";
     t += "frame_rate=" + std::to_string(s.frame_rate) + "\n";
+    t += "widescreen=" + std::to_string(s.widescreen) + "\n";
+    t += "deflicker=" + std::to_string(s.deflicker ? 1 : 0) + "\nshadow=" + std::to_string(s.shadow) + "\n";
     t += "net_port=" + std::to_string(s.net_port) + "\nnet_host=" + s.net_host + "\nnet_delay=" + std::to_string(s.net_delay) + "\nnet_code=" + std::to_string(s.net_code ? 1 : 0) + "\nnet_stun=" + s.net_stun + "\n";
     t += "mvs=" + std::to_string(s.mvs ? 1 : 0) + "\nfree_play=" + std::to_string(s.free_play ? 1 : 0) + "\n";
     t += fmt_input(s.input);

@@ -27,6 +27,7 @@ cmake --build "$BUILD" -j"$(nproc)" --target neogeo-launcher m68krecomp
 DESTDIR="$APPDIR" cmake --install "$BUILD" >/dev/null
 strip --strip-unneeded "$APPDIR/usr/bin/m68krecomp"
 strip --strip-debug "$APPDIR/usr/bin/neogeo-launcher"   # keep the exported symbols game libraries link to
+cp -r "$ROOT/assets" "$APPDIR/usr/bin/assets"   # widescreen margin art (KOF '98), looked up next to the program
 
 # SDL2 (and SDL3 behind sdl2-compat): copied from the build system
 mkdir -p "$APPDIR/usr/lib"

@@ -47,6 +47,9 @@ struct Settings {
     int picture_width = WIDTH_320;
     bool smooth = false;          /* bilinear filter when no shader is active */
     int volume = 100;             /* percent */
+    int widescreen = 0;           /* 0 off, 1 400, 2 16:9 (424), 3 480 pixels (games with a widescreen module) */
+    bool deflicker = true;        /* objects shown every other frame become transparent (video.c) */
+    int shadow = 1;               /* shadow darkness 0 25 %, 1 50 %, 2 75 %, 3 100 % */
     int frame_rate = 1;           /* 0 original (59.60 Hz, for VRR), 1 60 Hz with vsync, 2 auto (experimental) */
     std::string shader_dir;       /* optional own preset folder ("MY PRESETS"); the bundled ones are always listed */
     bool shader_on = false;

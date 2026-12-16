@@ -222,7 +222,7 @@ void port_log(const char *fmt, ...)
     va_end(ap);
 }
 
-static uint32_t framebuf[SCREEN_W * SCREEN_H];
+static uint32_t framebuf[MAX_SCREEN_W * SCREEN_H];   /* ngl_screen_w wide */
 
 /* ---------- automation (tests) ------------------------------------------ */
 typedef struct { uint64_t frame; char path[256]; } Shot;
@@ -236,8 +236,8 @@ static void save_ppm(const char *path)
 {
     FILE *f = fopen(path, "wb");
     if (!f) return;
-    fprintf(f, "P6\n%d %d\n255\n", SCREEN_W, SCREEN_H);
-    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
+    fprintf(f, "P6\n%d %d\n255\n", ngl_screen_w, SCREEN_H);
+    for (int i = 0; i < ngl_screen_w * SCREEN_H; i++) {
         uint8_t px[3] = { (uint8_t)(framebuf[i] >> 16), (uint8_t)(framebuf[i] >> 8), (uint8_t)framebuf[i] };
         fwrite(px, 1, 3, f);
     }
@@ -251,12 +251,12 @@ void present_notify(const char *msg);
 static void save_screenshot(void)
 {
     char path[1024];
-    static uint8_t rgb[SCREEN_W * SCREEN_H * 3];
-    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
+    static uint8_t rgb[MAX_SCREEN_W * SCREEN_H * 3];   /* the picture is ngl_screen_w wide */
+    for (int i = 0; i < ngl_screen_w * SCREEN_H; i++) {
         rgb[i * 3] = (uint8_t)(framebuf[i] >> 16); rgb[i * 3 + 1] = (uint8_t)(framebuf[i] >> 8); rgb[i * 3 + 2] = (uint8_t)framebuf[i];
     }
     size_t len = 0;
-    void *png = tdefl_write_image_to_png_file_in_memory_ex(rgb, SCREEN_W, SCREEN_H, 3, &len, 6, MZ_FALSE);
+    void *png = tdefl_write_image_to_png_file_in_memory_ex(rgb, ngl_screen_w, SCREEN_H, 3, &len, 6, MZ_FALSE);
     bool ok = false;
     if (png && present_screenshot_path(path, sizeof path)) {
         FILE *f = plat_fopen(path, "wb");
@@ -304,8 +304,23 @@ static void mkdirs(const char *path)
     plat_mkdir(d);
 }
 
-/* argv of the translator for disc (learn: incremental); buf holds the strings. NULL if not installed. */
-const char **ngl_translator_argv(const char *disc, bool learn, const char *board, char buf[2][1100], const char *argv[8])
+/* the widescreen width the running program was patched for (0: not widened): its translation is made
+   from the patched program (the translator passes --width to every launcher call, so --print-id and
+   --extract-cart-program see the same patches, and the widened program has its own cache id) */
+static int wide_patched_width;
+static int wide_translate_width(void) { return wide_patched_width; }
+static bool wide_patch(int width)
+{
+    if (wide_patched_width || width <= SCREEN_W) return wide_patched_width != 0;
+    if (!widescreen_setup(cart_set_name(), width)) return false;
+    wide_patched_width = ngl_screen_w;
+    return true;
+}
+
+/* argv of the translator for disc (learn: incremental); buf holds the strings. NULL if not installed.
+   width > SCREEN_W translates the program as patched for that widescreen width (--width). */
+const char **ngl_translator_argv(const char *disc, bool learn, const char *board, int width, char buf[3][1100],
+                                 const char *argv[10])
 {
     const char *ed = plat_exe_dir();
     const char *cand[] = { "%s/../../tools/recomp_ngcd.py", "%s/../share/neogeo-launcher/tools/recomp_ngcd.py",
@@ -328,6 +343,7 @@ const char **ngl_translator_argv(const char *disc, bool learn, const char *board
     if (learn) argv[n++] = "--learn";
     else argv[n++] = "--media-only";
     if (board) argv[n++] = board;
+    if (width > SCREEN_W) { snprintf(buf[2], 1100, "%d", width); argv[n++] = "--width"; argv[n++] = buf[2]; }
     argv[n] = NULL;
     return argv;
 }
@@ -348,10 +364,10 @@ static bool current_library(const char *lib)
 /* A direct launch (e.g. from Steam) has no library window to manage the queue. */
 static bool translate_before_play(const char *disc, const char *lib)
 {
-    char dir[1024], lock[1100], logp[1100], buf[2][1100];
-    const char *argv[8];
+    char dir[1024], lock[1100], logp[1100], buf[3][1100];
+    const char *argv[10];
     const char *board = cart_settings_set() ? (ngl_ftc1b ? "--four-player" : "--two-player") : NULL;
-    if (!ngl_translator_argv(disc, false, board, buf, argv)) {
+    if (!ngl_translator_argv(disc, false, board, wide_translate_width(), buf, argv)) {
         fprintf(stderr, "Cannot find the translator\n");
         return false;
     }
@@ -376,10 +392,10 @@ static bool translate_before_play(const char *disc, const char *lib)
 #else
 static void start_background_recomp(const char *disc, const char *lib_path, bool learn)
 {
-    char lock[1100], dir[1024], logp[1100], buf[2][1100];
-    const char *argv[8];
+    char lock[1100], dir[1024], logp[1100], buf[3][1100];
+    const char *argv[10];
     const char *board = cart_settings_set() ? (ngl_ftc1b ? "--four-player" : "--two-player") : NULL;
-    if (!ngl_translator_argv(disc, learn, board, buf, argv)) return;
+    if (!ngl_translator_argv(disc, learn, board, wide_translate_width(), buf, argv)) return;
     snprintf(dir, sizeof dir, "%s", lib_path);
     char *slash = strrchr(dir, '/');
     if (!slash) return;
@@ -608,7 +624,7 @@ static void run_frame(void)
 #endif
         }
         sound_run_line();
-        video_line_end(line, framebuf);
+        video_line_end(line, framebuf);   /* (picture lines ngl_screen_w wide) */
     }
     video_end_frame();
     hle_frame();
@@ -753,7 +769,7 @@ int  present_frame(const uint32_t *fb, int w, int h);
 int  present_volume(void);
 void present_close(void);
 void present_game_settings(const char *game_path, int *region, int dip[10], int count[2], int *mvs, int *free_play,
-                           int *cpu_speed);
+                           int *cpu_speed, int *wide);
 int  present_state_slot(void);
 void present_state_slot_step(int d);
 void present_state_done(int action, bool ok, const char *msg);
@@ -783,7 +799,7 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && !strcmp(argv[1], "--version")) { printf("Neo Geo Launcher %s\n", NGL_VERSION); return 0; }
     bool fullscreen = false;
-    int region_cli = 0, mvs_cli = -1, free_play_cli = -1, cpu_cli = -1, four_player = -1;
+    int region_cli = 0, mvs_cli = -1, free_play_cli = -1, cpu_cli = -1, four_player = -1, width_cli = -1;
     const char *disc = NULL, *lo = NULL, *bios = NULL, *recomp_lib = NULL, *profile_path = NULL;
     bool print_wait = false;
     bool force_interp = false, print_id = false, print_dips = false, auto_recomp = true, list_files = false;
@@ -887,6 +903,10 @@ int main(int argc, char **argv)
             if (c) { dumps[ndumps].frame = strtoull(s2, NULL, 10); snprintf(dumps[ndumps].path, 256, "%s", c + 1); ndumps++; }
         }
         else if (!strcmp(argv[i], "--press") && i + 1 < argc) parse_press(argv[++i]);
+        else if (!strcmp(argv[i], "--widescreen")) width_cli = widescreen_width_setting(2);
+        else if (!strcmp(argv[i], "--width") && i + 1 < argc) width_cli = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--4x3")) width_cli = SCREEN_W;
+        else if (!strcmp(argv[i], "--wide-experimental")) { extern bool ngl_wide_experimental; ngl_wide_experimental = true; }
         else disc = argv[i];
     }
     if (!disc) {
@@ -945,6 +965,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "Four-player board is unavailable for this ROM\n");
         return 1;
     }
+    /* the translator asks for the program as widened for --width */
+    if (cart && (extract_cart || extract_z80)) wide_patch(width_cli);
     if (extract_z80) {
         if (!cart || !ng->m1_size) {
             fprintf(stderr, "--extract-z80-program requires a cartridge with an M1 ROM\n");
@@ -990,17 +1012,22 @@ int main(int argc, char **argv)
         }
         return 0;
     }
+    const bool cpu_given = cpu_cli > 0;          /* --cpu-speed on the command line (also 100) */
     if (!headless && !print_id && !print_wait && !print_dips && !extract_dir && !profile_path) {
         /* windowed play: region and soft DIPs from the launcher settings (settings.h), unless given here */
-        int reg, dip[10], cnt[2], mvs, free_play, cpu;
-        present_game_settings(disc, &reg, dip, cnt, &mvs, &free_play, &cpu);
+        int reg, dip[10], cnt[2], mvs, free_play, cpu, wide;
+        present_game_settings(disc, &reg, dip, cnt, &mvs, &free_play, &cpu, &wide);
         if (cpu_cli < 0) cpu_cli = cpu;
+        if (width_cli < 0) width_cli = widescreen_width_setting(wide);
         if (!region_cli) ng->region = reg;
         if (mvs_cli < 0) mvs_cli = mvs;
         if (free_play_cli < 0) free_play_cli = free_play;
         for (int i = 0; i < 10; i++) if (ng->dip_opt[i] < 0 && dip[i] >= 0) ng->dip_opt[i] = dip[i];
         for (int i = 0; i < 2; i++) if (ng->dip_count[i] < 0 && cnt[i] >= 0) ng->dip_count[i] = cnt[i];
     }
+    /* online, the widescreen patches come before the game's id is exchanged: sides with other widths play
+       another program and are refused instead of drifting apart */
+    if (cart && (net_spec || net_lobby_port)) wide_patch(width_cli);
     /* online play: every side meets before its machine starts and takes over player 1's settings */
     bool net_ok = false, disc_opened = false;
     if ((net_spec || net_lobby_port) && !print_id && !print_wait && !print_dips && !extract_dir && !profile_path) {
@@ -1083,6 +1110,9 @@ int main(int argc, char **argv)
            identified as */
         snprintf(ngl_game_name, sizeof ngl_game_name, "%s", cart_set_name());
         ngl_wait_setup(ngl_game_name, true);
+        /* widescreen patches the program before its id is taken: the widened program is translated and
+           cached on its own (cart_id hashes the P-ROM), next to the 4:3 one */
+        wide_patch(width_cli);
         if (print_id) { printf("%08x\n", cart_id()); return 0; }
         if (print_wait) { printf("%d %d %d\n", ngl_wait_rom, ngl_wait_port, ngl_wait_card); return 0; }
         if (export_neo) {   /* reference runs with Geolith, which loads .neo files (stays local) */
@@ -1116,6 +1146,15 @@ int main(int argc, char **argv)
             return 0;
         }
         extern int ngl_cart; ngl_cart = 1;
+        {   /* a widened game that needs a faster 68000 gets it while the CPU speed setting is ORIGINAL */
+            extern int widescreen_cpu_speed(void);
+            int need = widescreen_cpu_speed();
+            if (need > 100 && !cpu_given && cpu_cli <= 100) {   /* (setting ORIGINAL = not chosen) */
+                ngl_set_cpu_speed(need);
+                port_log("widescreen: CPU speed %d %% (the widened game's extra work; set CPU speed to change)\n", need);
+            }
+        }
+        game_features_setup(ngl_game_name);
     } else {
     if (!disc_opened && !disc_open(disc)) { fprintf(stderr, "could not read disc\n"); return 1; }
     if (print_id) { printf("%08x\n", disc_id()); return 0; }
@@ -1151,7 +1190,11 @@ int main(int argc, char **argv)
         if (xdg && *xdg) snprintf(auto_lib, sizeof auto_lib, "%s/neogeo-launcher/recomp/%08x/game.so", xdg, game_id);
         else if (home) snprintf(auto_lib, sizeof auto_lib, "%s/.cache/neogeo-launcher/recomp/%08x/game.so", home, game_id);
 #ifdef NGL_AOT_ONLY_68K
-        if (auto_recomp && !headless && auto_lib[0] && !current_library(auto_lib)) {
+        /* a widened program the library has not translated yet (the width was just changed in the game's
+           menu, which restarts it) is translated here, even when the library owns the queue */
+        bool wide_missing = wide_patched_width && !print_id && !print_wait && !print_dips && !extract_dir &&
+                            !profile_path && !export_neo;
+        if ((auto_recomp || wide_missing) && !headless && auto_lib[0] && !current_library(auto_lib)) {
             if (!translate_before_play(disc, auto_lib)) return 2;
         }
         if (auto_lib[0] && !access(auto_lib, F_OK)) recomp_lib = auto_lib;
@@ -1695,7 +1738,10 @@ int main(int argc, char **argv)
             if (adev && n > 0 && !fast && queued < have.freq / 5.0) SDL_QueueAudio(adev, abuf, (Uint32)n * 4);
         }
 
-        int act = present_frame(framebuf, SCREEN_W, SCREEN_H);
+        int hw_, hh_;            /* an HD picture on the screen: hand over the larger frame */
+        const uint32_t *hdf = hd_compose(framebuf, ngl_screen_w, SCREEN_H, &hw_, &hh_);
+        ngl_present_scale = hdf ? HD_SCALE : 1;
+        int act = hdf ? present_frame(hdf, hw_, hh_) : present_frame(framebuf, ngl_screen_w, SCREEN_H);
         if (act == 3 || act == 4) state_action = act;
         if (state_action && net) { present_notify("SAVE STATES ARE OFF IN ONLINE PLAY"); state_action = 0; }
         if (act == 2 && net) { present_notify("RESTART IS OFF IN ONLINE PLAY"); act = 0; }

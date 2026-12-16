@@ -160,6 +160,52 @@ int      ngl_irq_vector(int level);
 #define  IRQ_VBLANK 1   /* Level */
 #define  IRQ_TIMER  (ng->sys == SYS_AES ? 2 : 3)   /* cartridge: level 2 (autovector $68), CD: level 3 ($64) */
 
+/* --- widescreen (after kof98recomp) ---------------------------------
+ * The picture is ngl_screen_w wide: SCREEN_W plus equal margins, which show what the hardware would draw just
+ * off screen (sprite X wraps at 512). Only games with a widescreen module (widescreen.c) use it: they patch the
+ * program so stages are drawn into the margins, and can ask for copies of sprite columns to fill the margins of
+ * screens drawn for 320 pixels. */
+#define MAX_SCREEN_W 480
+extern int ngl_screen_w;
+typedef struct {
+    uint16_t slot;      /* sprite whose column is copied */
+    uint16_t x;         /* hardware X of the copy */
+    uint8_t  flip;      /* mirrored */
+    uint8_t  colour;    /* non-zero: every pixel in this palette index; $FF: the whole 16 pixels in the
+                           sprite's own main colour on this line (an edge continued seamlessly) */
+    uint16_t pal;       /* with art: its palette */
+    const uint8_t *art; /* non-NULL: 16 colour indices per line of the sprite (512 lines) instead of its tiles */
+} NglExtraSprite;
+extern int (*ngl_extend)(const uint16_t *vram, int screen_w, NglExtraSprite *out, int max);
+/* filled by the module's extend call each frame (cleared before it): an X shift per sprite slot (HUD parts
+   moved to the edges) and a bit mask of fix layer rows whose left half moves to the left edge and right half to
+   the right edge */
+extern int16_t  ngl_slot_dx[384];
+extern uint8_t  ngl_slot_hide[384];   /* non-zero: not drawn this frame */
+extern uint8_t  ngl_slot_bare[384];   /* non-zero: only its copies are drawn this frame (art replacing it) */
+extern uint32_t ngl_hide_tile_lo, ngl_hide_tile_hi;   /* tiles in [lo, hi) are not drawn this frame */
+extern uint32_t ngl_slot_rowmask[384];               /* per slot, its tile rows (bit n: row n) not drawn this frame */
+extern uint32_t ngl_fix_spread;
+extern const uint32_t *ngl_margin_art;   /* a full-colour picture (ARGB) for the margins this frame, under every
+                                            sprite: ngl_margin_art_w x 224, the board's picture at X ngl_margin_art_x0
+                                            (a 480-wide template: 80); NULL none (set by a game module each frame) */
+extern int      ngl_margin_art_w, ngl_margin_art_x0;
+extern int      ngl_fill_s0, ngl_fill_s1;   /* sprite slots of a solid fill (a flash) that continues into the
+                                               margins along its own edges; s1 < s0: none (video.c) */
+/* widescreen.c: patches the loaded set for `width` (> SCREEN_W); false (and width 320) if the set has no
+   widescreen module or its program is not the expected one */
+bool widescreen_setup(const char *set, int width);
+int  widescreen_width_setting(int choice);   /* menu choice 0..3 -> 320/400/424/480 */
+/* flicker to transparency (video.c): objects a game shows every other frame are mixed with the frame before;
+   the shadow palette (a game module sets it) darkens instead, by ngl_shadow_strength percent */
+extern int ngl_deflicker, ngl_shadow_palette, ngl_shadow_strength;
+extern int ngl_deflicker_game;   /* 0 when the game module says flicker to transparency misreads it */
+void game_features_setup(const char *set);   /* widescreen.c: per-game settings that do not need widescreen */
+/* a 320-pixel background the module extends: its first tile (names bg_<tile>.png art), the first of its 20
+   sprite columns, the first and last columns with art, and its palette */
+typedef struct { uint32_t tile; int slot, first, last, pal; } WideBackground;
+int  widescreen_backgrounds(WideBackground *out, int max);   /* those in the last frame drawn */
+
 /* video.c */
 void video_init(const char *lo_rom_path);
 void video_line_begin(void);              /* start of a raster line (VRAM write log) */
@@ -229,6 +275,26 @@ void hle_bios_set_header(void);
 const uint8_t *hle_board_fix(void);             /* the BIOS's sfix while $3A000B selects it, else NULL */
 extern bool ngl_fix_board;
 bool hle_load_bios_data(const char *path); /* NULL/invalid -> generate tables */   /* once per frame (CD-DA mailbox) */
+
+/* hd.c: HD replacement of one picture on the screen (KOF98's win portraits). A game module's frame hook
+   fills ngl_hd each frame; the renderer leaves those sprite slots out and marks in ngl_hd_mask the pixels where
+   something lies above the picture; hd_compose() returns the frame HD_SCALE times larger with the HD image. */
+#define HD_SCALE 4
+typedef struct {
+    bool active;
+    int  x, y, w, h;          /* the picture's rectangle on the screen (frame buffer pixels) */
+    int  slot0, slot1;        /* its sprite slots */
+    int  cover0;              /* > 0: slots cover0..slot0-1 lie behind the picture (team mates): hidden where the
+                                 original picture is opaque, as it hid them (an HD image of another shape) */
+    char path[1100];          /* the HD image */
+    int  bx0, bx1, by0;       /* where the original picture has pixels (renderer, this frame; bx1 < bx0: none) */
+} NglHd;
+extern NglHd   ngl_hd;
+extern uint8_t ngl_hd_mask[MAX_SCREEN_W * SCREEN_H];
+extern void  (*ngl_frame_hook)(const uint16_t *vram, int screen_w);   /* game module, at the first visible line */
+extern void  (*ngl_logic_hook)(void);   /* game module: changes to the game's RAM, every frame (also when not drawn) */
+extern int     ngl_present_scale;   /* present.cpp: the frame handed over is this many times larger */
+const uint32_t *hd_compose(const uint32_t *fb, int w, int h, int *ow, int *oh);
 
 /* sound.cpp */
 void sound_init(void);

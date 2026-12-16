@@ -1010,6 +1010,8 @@ def main():
     board = ap.add_mutually_exclusive_group()
     board.add_argument('--four-player', dest='board', action='store_const', const='--four-player')
     board.add_argument('--two-player', dest='board', action='store_const', const='--two-player')
+    # translate the program as the launcher patches it for this widescreen width (KOF widescreen)
+    ap.add_argument('--width', type=int, default=0, metavar='PIXELS')
     a = ap.parse_args()
     if not (a.profile_build or a.learn or a.rebuild_only):
         a.media_only = True
@@ -1023,6 +1025,8 @@ def main():
     if a.media_only and a.board and not cartridge:
         ap.error('board selection requires a cartridge image')
     a.board_args = [a.board] if a.board else []
+    if a.width > 320:
+        a.board_args += ['--width', str(a.width)]
     did = subprocess.run([LAUNCHER, a.disc, *a.board_args, '--print-id'],
                          capture_output=True, text=True, check=True).stdout.strip()
     cache = os.environ.get('XDG_CACHE_HOME') or os.path.join(os.path.expanduser('~'), '.cache')

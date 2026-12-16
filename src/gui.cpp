@@ -58,7 +58,10 @@ bool cart_probe(const char *path, bool *kizuna);
 bool disc_archive_is_cd(const char *zip, char *title, size_t size);
 bool cart_neo_info(const char *path, char name[34], char maker[18], unsigned *year);
 int gui_main(const char *argv0);
-const char **ngl_translator_argv(const char *disc, bool learn, const char *board, char buf[2][1100], const char *argv[8]);   /* main.c */
+const char **ngl_translator_argv(const char *disc, bool learn, const char *board, int width, char buf[3][1100],
+                                 const char *argv[10]);   /* main.c */
+bool widescreen_patches(const char *set);   /* widescreen.c */
+int  widescreen_width_setting(int choice);
 }
 
 namespace {
@@ -235,7 +238,19 @@ void scan_dir(const std::string &dir, int depth, std::vector<Game> &out)
 
 /* id cache: path \t size \t mtime \t id */
 std::map<std::string, std::string> g_idcache;
-std::string id_key(const Game &g) { return g.key() + (g.four_player == 0 ? "\t2p" : "") + "\t" + std::to_string(g.size) + "\t" + std::to_string(g.mtime); }
+/* the widescreen width a game's program is patched for (0: 4:3). The widened program has its own id and
+   translation (main.c): --print-id and the translator get --width */
+int wide_width(const Game &g)
+{
+    if (g.sys != Sys::AES || g.set.empty() || g_cfg.widescreen <= 0 || !widescreen_patches(g.set.c_str())) return 0;
+    return widescreen_width_setting(g_cfg.widescreen);
+}
+std::string id_key(const Game &g)
+{
+    int w = wide_width(g);
+    return g.key() + (g.four_player == 0 ? "\t2p" : "") + "\t" + std::to_string(g.size) + "\t" + std::to_string(g.mtime) +
+           (w ? "\tw" + std::to_string(w) : "");
+}
 
 void load_idcache()
 {
@@ -306,8 +321,12 @@ std::atomic<int> g_id_todo{0};
 std::string run_print_id(const Game &g)
 {
     const auto &path = g.path;
-    const char *argv[] = { g_exe.c_str(), path.c_str(), "--print-id", g.board_arg(), nullptr };
-    char *c = plat_capture(argv);
+    std::string ws = std::to_string(wide_width(g));
+    std::vector<const char *> argv = { g_exe.c_str(), path.c_str(), "--print-id" };
+    if (ws != "0") { argv.push_back("--width"); argv.push_back(ws.c_str()); }
+    if (g.board_arg()) argv.push_back(g.board_arg());
+    argv.push_back(nullptr);
+    char *c = plat_capture(argv.data());
     if (!c) { launcher_log("id of %s: could not start %s (%s)", path.c_str(), g_exe.c_str(), plat_spawn_error()); return ""; }
     std::string out = c, raw = c;
     free(c);
@@ -441,9 +460,9 @@ void start_job(const Game &g)
 {
     std::string dir = game_cache(g);
     mkdirs(dir);
-    char buf[2][1100];
-    const char *targv[8];
-    if (!ngl_translator_argv(g.path.c_str(), false, g.board_arg(), buf, targv)) {
+    char buf[3][1100];
+    const char *targv[10];
+    if (!ngl_translator_argv(g.path.c_str(), false, g.board_arg(), wide_width(g), buf, targv)) {
         launcher_log("translation of %s: translator script not found next to %s", g.path.c_str(), g_exe.c_str());
         return;
     }
@@ -1745,7 +1764,11 @@ int gui_main(const char *argv0)
                 g_game = nullptr;
                 if (code == 10 && !g_job) { g_quit = true; continue; }   /* QUIT LAUNCHER in the game (main.c) */
                 Uint32 window_flags = SDL_GetWindowFlags(win);
+                int wide_before = g_cfg.widescreen;
                 load_settings();                  /* the in-game menu may have changed them */
+                if (g_cfg.widescreen != wide_before) {   /* widened games have other ids and translations */
+                    rescan(); start_id_worker();
+                }
                 refresh_meta();                   /* play time, last start */
                 ui.ignore_held();                 /* buttons still held from the game must not act */
                 if (window_flags & SDL_WINDOW_HIDDEN) SDL_ShowWindow(win);

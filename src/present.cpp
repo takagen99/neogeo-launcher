@@ -87,7 +87,7 @@ int present_frame(const uint32_t *fb, int w, int h);
 int present_volume(void);
 void present_close(void);
 void present_game_settings(const char *game_path, int *region, int dip[10], int count[2], int *mvs, int *free_play,
-                           int *cpu_speed);
+                           int *cpu_speed, int *wide);
 const NglInputMap *present_input_map(void);
 int present_frame_rate_mode(void);
 double present_refresh_hz(void);
@@ -334,6 +334,7 @@ void save_all()
     disk.rewind = cfg.rewind;
     disk.text_size = cfg.text_size;
     disk.frame_rate = cfg.frame_rate;
+    disk.widescreen = cfg.widescreen; disk.deflicker = cfg.deflicker; disk.shadow = cfg.shadow;
     ngl::save_settings(disk);
     ngl::save_game_settings(game_name, game_title, gcfg);
 }
@@ -420,10 +421,14 @@ void ensure_tex(GLuint &tex, GLuint &fbo, int &cw, int &ch, int w, int h, bool l
 }
 
 /* target rectangle in the window (pixels, origin top left) */
+extern "C" { int ngl_present_scale = 1; extern double ngl_pixel_aspect; }   /* hd.c hands over frames HD_SCALE times larger: geometry uses the game's size */
+
 void target_rect(int dw, int dh, int w, int h, int &x, int &y, int &rw, int &rh)
 {
-    double ar = cfg.aspect == ngl::ASPECT_4_3 ? 4.0 / 3.0 : (double)w / h;
-    if (cfg.aspect == ngl::ASPECT_STRETCH) { x = 0; y = 0; rw = dw; rh = dh; return; }
+    w /= ngl_present_scale; h /= ngl_present_scale;
+    /* "4:3" means the console's pixel shape: a widescreen picture keeps it and gets wider */
+    double ar = cfg.aspect == ngl::ASPECT_4_3 ? 4.0 / 3.0 * w / 320.0 : (double)w / h;
+    if (cfg.aspect == ngl::ASPECT_STRETCH) { x = 0; y = 0; rw = dw; rh = dh; ngl_pixel_aspect = (double)rw / w / ((double)rh / h); return; }
     if (cfg.scale_mode == ngl::SCALE_INTEGER && dh >= h && dw >= std::lround(h * ar)) {
         int k = dh / h;
         if (cfg.fullscreen_integer_scale && (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN))
@@ -436,7 +441,9 @@ void target_rect(int dw, int dh, int w, int h, int &x, int &y, int &rw, int &rh)
         if (rw > dw) { rw = dw; rh = (int)std::lround(dw / ar); }
     }
     x = (dw - rw) / 2; y = (dh - rh) / 2;
+    if (rw > 0 && rh > 0) ngl_pixel_aspect = (double)rw / w / ((double)rh / h);   /* for hd.c */
 }
+
 
 void draw_picture(const uint32_t *fb, int w, int h)
 {
@@ -492,7 +499,9 @@ void draw_picture(const uint32_t *fb, int w, int h)
         }
     }
     /* unshaded: texture row 0 is the top line, so flip vertically while copying */
-    GLenum filter = cfg.smooth ? GL_LINEAR : GL_NEAREST;
+    /* an HD frame (hd.c) shrunk to the window is filtered, so the HD picture does not alias */
+    bool hd_shrink = ngl_present_scale > 1 && rw < w;
+    GLenum filter = cfg.smooth || hd_shrink ? GL_LINEAR : GL_NEAREST;
     GLuint read_fbo = fbo_src;
     if (window_multisampled && (w != rw || h != rh)) {
         /* A blit involving the multisampled window framebuffer cannot scale.
@@ -961,6 +970,13 @@ void display_page()
         }, "Integer scaling only. Auto uses the largest scale that fits"));
         rows.push_back(neoui::choice("ASPECT RATIO", { "4:3", "SQUARE PIXELS", "STRETCH" }, []() { return cfg.aspect; },
                                      [](int v) { cfg.aspect = v; menu_dirty = true; }));
+        /* flicker to transparency (video.c), applied at once */
+        rows.push_back(neoui::choice("FLICKER EFFECTS", { "ORIGINAL", "TRANSPARENT" }, []() { return cfg.deflicker ? 1 : 0; },
+                                     [](int v) { cfg.deflicker = v != 0; ngl_deflicker = v; menu_dirty = true; },
+                                     "shadows and effects the game blinks every other frame"));
+        rows.push_back(neoui::choice("SHADOW DARKNESS", { "25 %", "50 %", "75 %", "100 %" }, []() { return cfg.shadow; },
+                                     [](int v) { cfg.shadow = v; ngl_shadow_strength = 25 * (v + 1); menu_dirty = true; },
+                                     "with transparent flicker effects"));
         rows.push_back(neoui::choice("FILTER", { "SHARP", "SMOOTH" }, []() { return cfg.smooth ? 1 : 0; },
                                      [](int v) { cfg.smooth = v != 0; menu_dirty = true; }, "used when no shader is active"));
         rows.push_back(neoui::choice("FULLSCREEN", { "OFF", "ON" },
@@ -994,6 +1010,11 @@ void game_page()
     if (!dips_loaded) load_dips();
     menu.push("GAME SETTINGS", []() {
         std::vector<Row> rows;
+        /* widescreen (games with a widescreen module, e.g. KOF98); patches the program, so it restarts */
+        rows.push_back(neoui::choice("WIDESCREEN", { "OFF (4:3)", "400 PIXELS", "16:9 (424)", "480 PIXELS" },
+                                     []() { return cfg.widescreen; },
+                                     [](int v) { cfg.widescreen = v; menu_dirty = true; game_dirty = true; },
+                                     "all games that support it; translated once per width"));
         rows.push_back(neoui::choice("REGION", { "DEFAULT", "JAPAN", "USA", "EUROPE" }, []() { return gcfg.region + 1; },
                                      [](int v) { gcfg.region = v - 1; game_dirty = true; }, "language, texts and censorship"));
         rows.push_back(neoui::choice("CPU SPEED", ngl::cpu_speed_names(), []() { return ngl::cpu_speed_index(gcfg.cpu_speed); },
@@ -1199,7 +1220,7 @@ void test_shot()
 
 /* ---------- C interface for main.c --------------------------------------------------- */
 void present_game_settings(const char *game_path, int *region, int dip[10], int count[2], int *mvs, int *free_play,
-                           int *cpu_speed)
+                           int *cpu_speed, int *wide)
 {
     ngl::Settings s = ngl::load_settings();
     const char *set = cart_settings_set();
@@ -1208,6 +1229,7 @@ void present_game_settings(const char *game_path, int *region, int dip[10], int 
     *mvs = g.system >= 0 ? g.system : s.mvs;
     *free_play = s.free_play;
     *cpu_speed = g.cpu_speed;
+    *wide = s.widescreen;
     for (int i = 0; i < 10; i++) dip[i] = g.dip[i];
     for (int i = 0; i < 2; i++) count[i] = g.count[i];
 }
@@ -1224,6 +1246,7 @@ int present_open(const char *game_path, int scale, bool fullscreen)
         if (const char *t = cart_title(game_name.c_str(), nullptr, nullptr)) game_title = t;
     }
     cfg = ngl::load_settings();
+    ngl_deflicker = cfg.deflicker; ngl_shadow_strength = 25 * (cfg.shadow + 1);
     gcfg = ngl::load_game_settings(game_name);
     auto_crop = ng->sys == SYS_AES && cartridge_uses_304_pixels(cart_set_name());
     play_stats = ngl::load_play_stats(game_name);
